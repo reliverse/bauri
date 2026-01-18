@@ -1,0 +1,383 @@
+#!/usr/bin/env bash
+
+# Check if the platform is Windows
+if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" ]]; then
+  echo "Note: Baurin does not support Powershell or Cmd on Windows."
+  echo "Please use Git BASH (https://gitforwindows.org/) or WSL (https://learn.microsoft.com/en-us/windows/wsl/install)."
+fi
+
+set -e
+
+BASE_DIR=${XDG_CONFIG_HOME:-$HOME}
+BAURI_DIR=${BAURI_DIR-"$BASE_DIR/.bauri"}
+BAURI_BIN_DIR="$BAURI_DIR/bin"
+
+BINS=(bauri)
+
+export RUSTFLAGS="-C target-cpu=native"
+
+main() {
+  need_cmd git
+  need_cmd curl
+
+  while [[ $1 ]]; do
+    case $1 in
+      --)               shift; break;;
+
+      -r|--repo)        shift; BAURIN_REPO=$1;;
+      -b|--branch)      shift; BAURIN_BRANCH=$1;;
+      -t|--tag)         shift; BAURIN_USER_TAG=$1;;
+      -v|--version)     shift; BAURIN_VERSION=$1;;
+      -p|--path)        shift; BAURIN_LOCAL_REPO=$1;;
+      -P|--pr)          shift; BAURIN_PR=$1;;
+      -c|--commit)      shift; BAURIN_COMMIT=$1;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        warn "unknown option: $1"
+        usage
+        exit 1
+    esac; shift
+  done
+
+  if [ -n "$BAURIN_BRANCH" ] || [ -n "$BAURIN_USER_TAG" ] || [ -n "$BAURIN_PR" ] || [ -n "$BAURIN_COMMIT" ] || [ -n "$BAURIN_LOCAL_REPO" ] || [ -n "$BAURIN_REPO" ]; then
+    if ! command -v rustc &> /dev/null; then
+      err "Rust is required for building from source. Please install Rust from https://www.rust-lang.org/tools/install."
+    fi
+  fi
+
+  REMOTE_OPTION=$(check_exclusive_options BAURIN_BRANCH BAURIN_USER_TAG BAURIN_PR)
+
+  if [ -n "$REMOTE_OPTION" ]; then
+    if [ "$REMOTE_OPTION" = "BAURIN_PR" ]; then
+      say "Using $REMOTE_OPTION: $BAURIN_PR"
+      BAURIN_BRANCH="refs/pull/$BAURIN_PR/head"
+    else
+      say "Using $REMOTE_OPTION: ${!REMOTE_OPTION}"
+    fi
+  fi
+
+  # Installs bauri from a local repository if --path parameter is provided
+  if [[ -n "$BAURIN_LOCAL_REPO" ]]; then
+    need_cmd cargo
+
+    # Ignore branches/versions as we do not want to modify local git state
+    if [ -n "$BAURIN_REPO" ] || [ -n "$BAURIN_BRANCH" ] || [ -n "$BAURIN_VERSION" ]; then
+      warn "--branch, --version, and --repo arguments are ignored during local install"
+    fi
+
+    # Enter local repo and build
+    say "installing from $BAURIN_LOCAL_REPO"
+    cd "$BAURIN_LOCAL_REPO"
+    ensure cargo build --release # need 4 speed
+
+    for bin in "${BINS[@]}"; do
+      # Remove prior installations if they exist
+      rm -f "$BAURI_BIN_DIR/$bin"
+      # Symlink from local repo binaries to bin dir
+      ensure ln -s "$PWD/target/release/$bin" "$BAURI_BIN_DIR/$bin"
+    done
+
+    say "done"
+    welcome_msg
+    exit 0
+  fi
+
+  BAURIN_REPO=${BAURIN_REPO-reliverse/bauri}
+
+  # Store user specified version seperately.
+  BAURIN_USER_VERSION=${BAURIN_VERSION}
+
+  # Install by downloading binaries
+  if [[ "$BAURIN_REPO" == "reliverse/bauri" && -z "$BAURIN_BRANCH" && -z "$BAURIN_COMMIT" ]]; then
+    BAURIN_VERSION=${BAURIN_VERSION-stable}
+
+    if [ -n "$BAURIN_USER_TAG" ]; then
+        BAURIN_TAG=$BAURIN_USER_TAG
+        BAURIN_VERSION=$BAURIN_USER_TAG
+    else
+        BAURIN_TAG=$BAURIN_VERSION
+    fi
+    
+    # Normalize versions (handle channels, versions without v prefix
+    if [[ "$BAURIN_VERSION" == "stable" ]]; then
+      # Fetch the list of releases from the GitHub API and filter out `prerelease`` releases and `alpha`` releases
+      BAURIN_TAG=$(curl -s "https://api.github.com/repos/${BAURIN_REPO}/releases" \
+        | grep -oE '"tag_name": "[^"]*"|"prerelease": (true|false)' \
+        | grep -B1 '"prerelease": false' \
+        | grep '"tag_name":' \
+        | grep -oE '"v[0-9]*\.[0-9]*\.[0-9]*"' \
+        | tr -d '"' \
+        | head -n 1)
+      BAURIN_VERSION=$BAURIN_TAG
+    elif [[ "$BAURIN_VERSION" == [[:digit:]]* ]]; then
+      # Add v prefix
+      BAURIN_VERSION="v${BAURIN_VERSION}"
+      BAURIN_TAG="${BAURIN_VERSION}"
+    fi
+
+    say "installing bauri (version ${BAURIN_VERSION}, tag ${BAURIN_TAG})"
+
+    PLATFORM="$(uname -s)"
+    EXT="tar.gz"
+    case $PLATFORM in
+      Linux)
+        PLATFORM="linux"
+        ;;
+      Darwin)
+        PLATFORM="darwin"
+        ;;
+      MINGW*)
+        EXT="zip"
+        PLATFORM="win32"
+        ;;
+      *)
+        err "unsupported platform: $PLATFORM"
+        ;;
+    esac
+
+    ARCHITECTURE="$(uname -m)"
+    if [ "${ARCHITECTURE}" = "x86_64" ]; then
+      # Redirect stderr to /dev/null to avoid printing errors if non Rosetta.
+      if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = "1" ]; then
+        ARCHITECTURE="arm64" # Rosetta.
+      else
+        ARCHITECTURE="amd64" # Intel.
+      fi
+    elif [ "${ARCHITECTURE}" = "arm64" ] ||[ "${ARCHITECTURE}" = "aarch64" ] ; then
+      ARCHITECTURE="arm64" # Arm.
+    else
+      ARCHITECTURE="amd64" # Amd.
+    fi
+
+    # Compute the URL of the release tarball in the Bauri repository.
+    RELEASE_URL="https://github.com/${BAURIN_REPO}/releases/download/${BAURIN_TAG}/"
+    BIN_ARCHIVE_URL="${RELEASE_URL}bauri${BAURIN_VERSION}_${PLATFORM}_${ARCHITECTURE}.$EXT"
+
+    # Check if the version mentioned by user exists in the Bauri repository.
+    if ! curl --output /dev/null --silent --head --fail "$BIN_ARCHIVE_URL"; then
+      say "Version ${BAURIN_VERSION} does not match any release listed at https://github.com/reliverse/bauri/releases."
+      say "Please specify a valid version, or omit -v to install the latest stable version automatically."
+      err "Aborting installation."
+    fi
+
+    echo "$BIN_ARCHIVE_URL"
+
+    # Display message only if version is not mentioned by user.
+    if [ -z "$BAURIN_USER_VERSION" ] && [ -z "$BAURIN_USER_TAG" ]; then
+      say "downloading latest bauri"
+    fi
+
+    # Download and extract the binaries archive
+    if [ "$PLATFORM" = "win32" ]; then
+      tmp="$(mktemp -d 2>/dev/null || echo ".")/bauri.zip"
+      ensure download "$BIN_ARCHIVE_URL" "$tmp"
+      ensure unzip "$tmp" -d "$BAURI_BIN_DIR"
+      rm -f "$tmp"
+    else
+      ensure download "$BIN_ARCHIVE_URL" | ensure tar -xzC "$BAURI_BIN_DIR"
+    fi
+
+    for bin in "${BINS[@]}"; do
+      bin_path="$BAURI_BIN_DIR/$bin"
+
+      # Print installed msg
+      say "installed - $(ensure "$bin_path" --version)"
+
+      # Check if the default path of the binary is not in BAURI_BIN_DIR
+      which_path="$(which "$bin")"
+      if [ "$which_path" != "$bin_path" ]; then
+        warn ""
+        cat 1>&2 <<EOF
+There are multiple binaries with the name '$bin' present in your 'PATH'.
+This may be the result of installing '$bin' using another method,
+like Cargo or other package managers.
+You may need to run 'rm $which_path' or move '$BAURI_BIN_DIR'
+in your 'PATH' to allow the newly installed version to take precedence!
+
+EOF
+      fi
+    done
+
+    # Extracting the scarb version from the output of 'sozo --version'
+    scarb_version=$(echo "$(sozo --version)" | grep -o 'scarb: [0-9.]*' | cut -d ' ' -f 2)
+
+    # Check if scarb is already installed
+    if [ "$(scarb --version 2>/dev/null)" != "scarb $scarb_version" ]; then
+      # Check if scarb is managed by asdf
+      if command -v asdf &> /dev/null; then
+        if asdf list | grep -q "scarb"; then
+          # Check if default version is set
+          if ! asdf current scarb &> /dev/null; then
+            asdf global scarb $scarb_version
+          fi
+        else
+          # Install scarb using asdf
+          asdf plugin add scarb
+          asdf install scarb $scarb_version
+        fi
+      else
+        # Install scarb using the install script
+        curl --proto '=https' --tlsv1.2 -sSf https://docs.swmansion.com/scarb/install.sh | sh -s -- -v $scarb_version
+      fi
+    fi
+
+    say "done!"
+    welcome_msg
+
+  # Install by cloning the repo with the provided branch/tag
+  else
+    need_cmd cargo
+    BAURIN_BRANCH=${BAURIN_BRANCH-main}
+    REPO_PATH="$BAURI_DIR/$BAURIN_REPO"
+
+    # If repo path does not exist, grab the author from the repo, make a directory in .bauri, cd to it and clone.
+    if [ ! -d "$REPO_PATH" ]; then
+      AUTHOR="$(echo "$BAURIN_REPO" | cut -d'/' -f1 -)"
+      ensure mkdir -p "$BAURI_DIR/$AUTHOR"
+      cd "$BAURI_DIR/$AUTHOR"
+      ensure git clone "https://github.com/$BAURIN_REPO"
+    fi
+
+    # Force checkout, discarding any local changes
+    cd "$REPO_PATH"
+    ensure git fetch origin "${BAURIN_BRANCH}:remotes/origin/${BAURIN_BRANCH}"
+    ensure git checkout "origin/${BAURIN_BRANCH}"
+
+    # If set, checkout specific commit from branch
+    if [ -n "$BAURIN_COMMIT" ]; then
+      say "installing at commit $BAURIN_COMMIT"
+      ensure git checkout "$BAURIN_COMMIT"
+    fi
+
+    for bin in "${BINS[@]}"; do
+	    # Build the repo and install the binaries locally to the .bauri bin directory.
+	    # --root appends /bin to the directory it is given, so we pass BAURI_DIR.
+	    ensure cargo install --path ./bin/$bin $bin --locked --force --root "$BAURI_DIR"
+    done
+
+    say "done"
+    welcome_msg
+  fi
+}
+
+usage() {
+  cat 1>&2 <<'EOF'
+The installer for Bauri.
+
+Update or revert to a specific Bauri version with ease.
+
+USAGE:
+    baurin <OPTIONS>
+
+OPTIONS:
+    -h, --help      Print help information
+    -v, --version   Install a specific version (e.g., `baurin --version nightly`)
+    -b, --branch    Install a specific branch (e.g., `baurin --branch release/0.1.0`)
+    -P, --pr        Install a specific Pull Request (e.g., `baurin --pr 1071`)
+    -c, --commit    Install a specific commit (e.g., `baurin -c 94bfdb2`)
+    -r, --repo      Install from a remote GitHub repo (uses default branch if no other options are set) (e.g., `baurin --repo reliverse/bauri`)
+    -p, --path      Install a local repository (e.g., `baurin --path ./git/bauri`)
+EOF
+}
+
+say() {
+  printf "baurin: %s\n" "$1"
+}
+
+warn() {
+  say "warning: ${1}" >&2
+}
+
+err() {
+  say "$1" >&2
+  exit 1
+}
+
+need_cmd() {
+  if ! check_cmd "$1"; then
+    err "need '$1' (command not found)"
+  fi
+}
+
+check_cmd() {
+  command -v "$1" &>/dev/null
+}
+
+# Run a command that should never fail. If the command fails execution
+# will immediately terminate with an error showing the failing
+# command.
+ensure() {
+  if ! "$@"; then err "command failed: $*"; fi
+}
+
+# Downloads $1 into $2 or stdout
+download() {
+  if [ "$2" ]; then
+    # output into $2
+    if check_cmd curl; then
+      curl -#o "$2" -L "$1"
+    else
+      wget --show-progress -qO "$2" "$1"
+    fi
+  else
+    # output to stdout
+    if check_cmd curl; then
+      curl -#L "$1"
+    else
+      wget --show-progress -qO- "$1"
+    fi
+  fi
+}
+
+# Function to check mutual exclusivity of options.
+check_exclusive_options() {
+  local options=("$@")
+  local count=0
+  local set_option=""
+
+  for option in "${options[@]}"; do
+    if [ -n "${!option}" ]; then
+      ((count++))
+      set_option="$option"
+    fi
+  done
+
+  if [ "$count" -gt 1 ]; then
+    err "only one of ${options[*]} can be specified"
+  elif [ "$count" -eq 1 ]; then
+    echo "$set_option"
+  fi
+}
+
+# Welcome message printed after having installed Bauri.
+welcome_msg() {
+  bauri='\033[1;34m'
+  title='\033[0;32m'
+  emphasis='\033[0;34m'
+  command='\033[0;31m'
+  clear='\033[0m'
+
+  printf "
+═════════════════════════════════════════════════════════════════════════
+ 
+  BAURI
+
+  Congratulations on successfully installing ${bauri}Bauri${clear} ${BAURIN_VERSION}! 👋
+
+  Repo: https://github.com/reliverse/bauri
+  Book: https://docs.reliverse.org
+  Chat: https://discord.gg/4R8AtxAxk3
+
+  For more info on how to get started, check out the Bauri Getting Started Guide:
+  https://docs.reliverse.org/getting-started/quick-start
+
+═════════════════════════════════════════════════════════════════════════
+
+"
+}
+
+main "$@" || exit 1
+

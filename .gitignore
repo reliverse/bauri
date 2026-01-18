@@ -1,0 +1,29 @@
+# Jujutsu VCS state (jj-vcs.dev)
+.jj/
+
+.DS_Store
+
+/debug
+/target/
+/node_modules/
+**/*.rs.bk
+*.pdb
+
+**/public
+# /docs/website/static/style.css
+/examples/cli/config/config/local.toml
+
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+tarpaulin-report.html
+
+# Jetbrain
+.idea/
+
+.obsidian/
+!.obsidian/plugins/obsidian-git/data.json
+!.obsidian/plugins/obsidian-linter/data.json
+

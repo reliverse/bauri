@@ -1,0 +1,56 @@
+<ul class="flex flex-col mb-4 pb-4 md:py-8 border-b border-b-neutral-800">
+    <li>
+        <a href="https://crates.io/crates/bauri" alt="Crates.io" target="_blank" rel="noopener noreferrer"
+            class="flex py-2 hover:text-text">
+            <div class="mr-4 w-6 h-6 bg-accent opacity-20 rounded"></div>
+
+            <div>Crates.io</div>
+        </a>
+    </li>
+
+    <li>
+        <a href="https://docs.rs/bauri" alt="API Reference" target="_blank" rel="noopener noreferrer"
+            class="flex py-2 hover:text-text">
+            <div class="mr-4 w-6 h-6 bg-accent opacity-20 rounded"></div>
+
+            <div>API Reference</div>
+        </a>
+    </li>
+
+    <li>
+        <a href="https://docs.rs/bevy" alt="Bevy API Reference" target="_blank" rel="noopener noreferrer"
+            class="flex py-2 hover:text-text">
+            <div class="mr-4 w-6 h-6 bg-accent opacity-20 rounded"></div>
+
+            <div>Bevy</div>
+        </a>
+    </li>
+
+    <li>
+        <a href="https://docs.rs/dioxus" alt="Dioxus API Reference" target="_blank" rel="noopener noreferrer"
+            class="flex py-2 hover:text-text">
+            <div class="mr-4 w-6 h-6 bg-accent opacity-20 rounded"></div>
+
+            <div>Dioxus</div>
+        </a>
+    </li>
+</ul>
+
+<ul>
+    {% set section = get_section(path="docs/_index.md") %}
+    {% for p in section.subsections %}
+    {% set subsection = get_section(path=p) %}
+    <li class="mb-4">
+        <div class="text-sm text-text py-4">{{ subsection.title }}</div>
+        <ul>
+            {% for page in subsection.pages %}
+            <li
+                class="py-2 px-4 border-l border-l-neutral-800 {% if current_path == page.path %}border-l-accent text-accent{% endif %}">
+                <a href="{{ page.permalink }}"
+                    class="{% if current_path == page.path %}pointer-events-none{% endif %} hover:text-text">{{page.title}}</a>
+            </li>
+            {% endfor %}
+        </ul>
+    </li>
+    {% endfor %}
+</ul>

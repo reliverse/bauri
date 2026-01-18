@@ -1,0 +1,57 @@
+//! BauriStage for Bevy
+use bevy::{
+    app::{App, CoreStage, Plugin, StartupStage},
+    ecs::schedule::{StageLabel, SystemStage},
+};
+
+#[derive(Debug, Hash, PartialEq, Eq, Clone, StageLabel)]
+pub enum BauriStartupStage {
+    /// Place to send cli subcommand
+    Action,
+}
+
+/// The names of the default [`Ui`] stages.
+#[derive(Debug, Hash, PartialEq, Eq, Clone, StageLabel)]
+pub enum BauriStage {
+    /// Place to send Ui event or cli subcommand
+    Action,
+    /// Stage to query spawned component. Use this stage to add system requires to wait 1
+    /// frame delay.
+    Prepare,
+    /// Apply ui state changes
+    Apply,
+    /// Apply state changes -> rerender
+    Render,
+}
+
+pub struct UiSchedulePlugin;
+
+impl Plugin for UiSchedulePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_startup_stage_after(
+            StartupStage::PreStartup,
+            BauriStartupStage::Action,
+            SystemStage::parallel(),
+        )
+        .add_stage_after(
+            CoreStage::PreUpdate,
+            BauriStage::Action,
+            SystemStage::parallel(),
+        )
+        .add_stage_after(
+            CoreStage::PostUpdate,
+            BauriStage::Prepare,
+            SystemStage::parallel(),
+        )
+        .add_stage_after(
+            BauriStage::Prepare,
+            BauriStage::Apply,
+            SystemStage::parallel(),
+        )
+        .add_stage_after(
+            BauriStage::Apply,
+            BauriStage::Render,
+            SystemStage::parallel(),
+        );
+    }
+}

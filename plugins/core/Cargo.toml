@@ -1,0 +1,17 @@
+[package]
+name = "bauri_core"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+
+[dependencies]
+bevy.workspace = true
+dioxus.workspace = true
+bauri_config.workspace = true
+bauri_macro.workspace = true
+bauri_task.workspace = true

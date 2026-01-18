@@ -1,0 +1,41 @@
+[package]
+name = "bauri_bundle"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bevy.workspace = true
+bytes.workspace = true
+bauri_core.workspace = true
+bauri_macro.workspace = true
+dirs.workspace = true
+cmd_lib.workspace = true
+config.workspace = true
+convert_case.workspace = true
+flate2.workspace = true
+hex.workspace = true
+pathdiff.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+walkdir.workspace = true
+
+[features]
+default = ["full"]
+full = ["brew", "dotfiles", "nodejs", "scripts", "tailwindcss", "vm"]
+brew = []
+dotfiles = []
+nodejs = []
+scripts = []
+tailwindcss = []
+vm = []

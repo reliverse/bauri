@@ -1,0 +1,17 @@
+- `README.md` (Optional) GitHub profile
+- `bundle/`
+ 	- `dotfiles/`
+  		- Each directory is a bundle of dotfiles. They are automatically linked to `$HOME` recursively
+  		- `bauri/` name of the bundle.
+   			- `.config/`
+    				- `bauri/`
+     					- `account.toml`
+ 	- `homebrew/`
+    - `Brewfile` (Optional)
+    - `Brewfile.lock.json` (Optional)
+ 	- `scripts/`
+- Optional
+ 	- `src/`
+  		- If you want to create your own bauri command, here's a place
+ 	- `Cargo.toml`
+ 	- `Cargo.lock`

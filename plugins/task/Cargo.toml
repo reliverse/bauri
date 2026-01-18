@@ -1,0 +1,14 @@
+[package]
+name = "bauri_task"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+
+[dependencies]
+bauri_macro.workspace = true
+tokio.workspace = true
